@@ -6,10 +6,10 @@ export const site = {
   credentials: "Add verified experience and qualifications here.",
   phone: "+91 99896 62358",
   email: "janardhansharma0910@gmail.com",
-  address: "Add office address",
+  address: "Adarsh Nagar, Rajiv Swagruha Township, Gajularamaram, Hyderabad, Telangana 500055",
   hours: "Monday – Saturday · By appointment",
   whatsapp: "https://wa.me/919989662358",
-  map: "https://maps.google.com/?q=India",
+  map: "https://maps.app.goo.gl/L4cfyomKVozP9fFj7",
   instagram: "https://www.instagram.com/janardhansharma0910/",
   facebook: "#",
 };
