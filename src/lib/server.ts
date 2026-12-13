@@ -1,4 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
+import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
 import nodemailer from "nodemailer";
 import { site } from "@/lib/site";
 
@@ -6,53 +7,71 @@ type Booking = Record<string, unknown> & { reference: string; email: string; ful
 const localBookings = new Map<string, Booking>();
 const localReviews: Array<{ display_name: string; rating: number; review_text: string; booking_reference: string | null; status: "pending" }> = [];
 
-export function db() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  return url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
+function firestore() {
+  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const hasAnyServiceAccountField = Boolean(clientEmail || privateKey);
+  const hasCompleteServiceAccount = Boolean(projectId && clientEmail && privateKey);
+  if (hasAnyServiceAccountField && !hasCompleteServiceAccount) {
+    throw new Error("Firebase service account configuration is incomplete.");
+  }
+  const canUseApplicationCredentials = Boolean(
+    process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIREBASE_CONFIG || process.env.GOOGLE_CLOUD_PROJECT || process.env.K_SERVICE,
+  );
+  if (!hasCompleteServiceAccount && !canUseApplicationCredentials) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Firebase credentials are required in production.");
+    }
+    return null;
+  }
+  const app = getApps()[0] ?? initializeApp(hasCompleteServiceAccount
+    ? { credential: cert({ projectId: projectId!, clientEmail: clientEmail!, privateKey: privateKey! }) }
+    : { credential: applicationDefault(), ...(projectId ? { projectId } : {}) });
+  return getFirestore(app);
 }
 
 export async function saveBooking(record: Booking) {
-  const client = db();
-  if (!client) { localBookings.set(record.reference, record); return; }
-  const { error } = await client.from("bookings").insert(record);
-  if (error) throw new Error("Booking storage is unavailable.");
+  const store = firestore();
+  if (!store) { localBookings.set(record.reference, record); return; }
+  await store.collection("bookings").doc(record.reference).set(record);
 }
 
 export async function saveReview(review: { display_name: string; rating: number; review_text: string; booking_reference: string | null }) {
-  const pending = { ...review, status: "pending" as const };
-  const client = db();
-  if (!client) { localReviews.push(pending); return; }
-  const { error } = await client.from("reviews").insert(pending);
-  if (error) throw new Error("Review storage is unavailable.");
+  const pending = { ...review, status: "pending" as const, created_at: new Date().toISOString() };
+  const store = firestore();
+  if (!store) { localReviews.push(pending); return; }
+  await store.collection("reviews").add(pending);
 }
 
 export async function getApprovedReviews() {
-  const client = db();
-  if (!client) return [];
-  const { data, error } = await client.from("reviews").select("display_name,rating,review_text,created_at").eq("status", "approved").order("created_at", { ascending: false }).limit(30);
-  if (error) throw new Error("Review storage is unavailable.");
-  return data || [];
+  const store = firestore();
+  if (!store) return [];
+  const snapshot = await store.collection("reviews").where("status", "==", "approved").limit(100).get();
+  return snapshot.docs.map((doc) => doc.data())
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))
+    .slice(0, 30)
+    .map(({ display_name, rating, review_text, created_at }) => ({ display_name, rating, review_text, created_at }));
 }
 
 export async function updatePayment(reference: string, data: Record<string, unknown>) {
-  const client = db();
-  if (!client) {
+  const store = firestore();
+  if (!store) {
     const current = localBookings.get(reference);
     if (!current) throw new Error("Booking not found.");
     localBookings.set(reference, { ...current, ...data });
     return;
   }
-  const { error } = await client.from("bookings").update(data).eq("reference", reference);
-  if (error) throw new Error("Could not update booking payment status.");
+  const booking = store.collection("bookings").doc(reference);
+  if (!(await booking.get()).exists) throw new Error("Booking not found.");
+  await booking.update(data);
 }
 
 export async function getBooking(reference: string) {
-  const client = db();
-  if (!client) return localBookings.get(reference) || null;
-  const { data, error } = await client.from("bookings").select("*").eq("reference", reference).maybeSingle();
-  if (error) throw new Error("Booking storage is unavailable.");
-  return data as Booking | null;
+  const store = firestore();
+  if (!store) return localBookings.get(reference) || null;
+  const snapshot = await store.collection("bookings").doc(reference).get();
+  return snapshot.exists ? snapshot.data() as Booking : null;
 }
 
 export async function notifyBooking(record: Booking) {
