@@ -1,9 +1,7 @@
 export const site = {
   name: "Jupiter Astrology Centre",
   tagline: "Aligning Your Stars, Guiding Your Journey.",
-  astrologer: "Astrologer name to be added",
   instagramHandle: "janardhansharma",
-  credentials: "Add verified experience and qualifications here.",
   phone: "+91 99896 62358",
   email: "janardhansharma0910@gmail.com",
   address: "Adarsh Nagar, Rajiv Swagruha Township, Gajularamaram, Hyderabad, Telangana 500055",
